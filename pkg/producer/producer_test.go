@@ -10,9 +10,7 @@ import (
 )
 
 const (
-	streamName   string = "stream-test"
-	groupName    string = "group-test"
-	consumerName string = "consumer-test"
+	streamName string = "stream-test"
 )
 
 func TestProduceSuccess(t *testing.T) {
