@@ -363,13 +363,14 @@ func TestPendingMessagesSuccess(t *testing.T) {
 	}
 
 	var S int64 = 1
+	initialID := consumer_INITIAL_STREAM_ID
 	c := &Consumer{
 		Client:                 clientArg,
 		StreamName:             streamName,
 		GroupName:              groupName,
 		ConsumerName:           consumerName,
 		BatchSizePending:       &S,
-		latestPendingMessageId: consumer_INITIAL_STREAM_ID,
+		LatestPendingMessageId: &initialID,
 	}
 
 	_, err := c.PendingMessages(ctx)
@@ -391,13 +392,14 @@ func TestPendingMessagesError(t *testing.T) {
 	}
 
 	var S int64 = 1
+	initialID := consumer_INITIAL_STREAM_ID
 	c := &Consumer{
 		Client:                 clientArg,
 		StreamName:             streamName,
 		GroupName:              groupName,
 		ConsumerName:           consumerName,
 		BatchSizePending:       &S,
-		latestPendingMessageId: consumer_INITIAL_STREAM_ID,
+		LatestPendingMessageId: &initialID,
 	}
 
 	_, err := c.PendingMessages(ctx)

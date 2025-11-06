@@ -12,7 +12,6 @@ import (
 	"github.com/valkey-io/valkey-go"
 )
 
-
 const (
 	consumer_NEVER_DELIVERED_TO_OTHER_CONSUMERS_SO_FAR = ">"
 	consumer_INITIAL_STREAM_ID                         = "0-0"
@@ -35,10 +34,9 @@ type Consumer struct {
 	IdleStillMine    int64
 	MinIdleAutoClaim int64
 
-	latestPendingMessageId string
+	LatestPendingMessageId *string
 	nextIdAutoClaim        string
 }
-
 
 // InitConsumer creates a new Consumer instance.
 // If any error occurs during the process, it returns nil and the error.
@@ -49,7 +47,10 @@ func (c *Consumer) InitConsumer(ctx context.Context) error {
 		return err
 	}
 
-	c.latestPendingMessageId = consumer_INITIAL_STREAM_ID
+	if c.LatestPendingMessageId == nil {
+		initialID := consumer_INITIAL_STREAM_ID
+		c.LatestPendingMessageId = &initialID
+	}
 	c.nextIdAutoClaim = consumer_INITIAL_STREAM_ID
 
 	err = c.initGroup(ctx)
@@ -176,7 +177,7 @@ func (c *Consumer) NewMessages(ctx context.Context) ([]valkey.XRangeEntry, error
 // pendingMessages retrieves pending messages from a Valkey stream.
 // It returns a slice of Valkey.XRangeEntry representing the pending messages and an error if any.
 func (c *Consumer) PendingMessages(ctx context.Context) ([]valkey.XRangeEntry, error) {
-	cmd := c.Client.Instance.B().Xreadgroup().Group(c.GroupName, c.ConsumerName).Count(*c.BatchSizePending).Streams().Key(c.StreamName).Id(c.latestPendingMessageId).Build()
+	cmd := c.Client.Instance.B().Xreadgroup().Group(c.GroupName, c.ConsumerName).Count(*c.BatchSizePending).Streams().Key(c.StreamName).Id(*c.LatestPendingMessageId).Build()
 	v, err := c.Client.Instance.Do(ctx, cmd).AsXRead()
 	if err != nil {
 		var errV *valkey.ValkeyError
@@ -191,9 +192,11 @@ func (c *Consumer) PendingMessages(ctx context.Context) ([]valkey.XRangeEntry, e
 
 	fields := v[c.StreamName]
 	if len(fields) != 0 {
-		c.latestPendingMessageId = fields[len(fields)-1].ID
+		lastID := fields[len(fields)-1].ID
+		c.LatestPendingMessageId = &lastID
 	} else {
-		c.latestPendingMessageId = consumer_INITIAL_STREAM_ID
+		initialID := consumer_INITIAL_STREAM_ID
+		c.LatestPendingMessageId = &initialID
 	}
 	return fields, nil
 }
@@ -239,15 +242,27 @@ func (c *Consumer) validateError(ctx context.Context, err error) error {
 	return err
 }
 
-
 // Consume consumes messages from Valkey.
 // It first tries to fetch new messages, then pending messages, and finally claimed messages.
 // If any messages are found, they are returned along with a nil error.
 // If no messages are found, it returns nil and nil error.
 func (c *Consumer) Consume(ctx context.Context) ([]valkey.XRangeEntry, error) {
-	retry:
-		var messages []valkey.XRangeEntry
-		messages, err := c.NewMessages(ctx)
+retry:
+	var messages []valkey.XRangeEntry
+	messages, err := c.NewMessages(ctx)
+	if err != nil {
+		err = c.validateError(ctx, err)
+		if err == nil {
+			goto retry
+		}
+		return nil, err
+	}
+	if len(messages) != 0 {
+		return messages, nil
+	}
+
+	if c.BatchSizePending != nil {
+		messages, err = c.PendingMessages(ctx)
 		if err != nil {
 			err = c.validateError(ctx, err)
 			if err == nil {
@@ -258,34 +273,21 @@ func (c *Consumer) Consume(ctx context.Context) ([]valkey.XRangeEntry, error) {
 		if len(messages) != 0 {
 			return messages, nil
 		}
-	
-		if c.BatchSizePending != nil {
-			messages, err = c.PendingMessages(ctx)
-			if err != nil {
-				err = c.validateError(ctx, err)
-				if err == nil {
-					goto retry
-				}
-				return nil, err
-			}
-			if len(messages) != 0 {
-				return messages, nil
-			}
-		}
-	
-		if c.BatchSizeAutoClaim != nil {
-			messages, err = c.AutoClaimMessages(ctx)
-			if err != nil {
-				err = c.validateError(ctx, err)
-				if err == nil {
-					goto retry
-				}
-				return nil, err
-			}
-			if len(messages) != 0 {
-				return messages, nil
-			}
-		}
-	
-		return nil, nil
 	}
+
+	if c.BatchSizeAutoClaim != nil {
+		messages, err = c.AutoClaimMessages(ctx)
+		if err != nil {
+			err = c.validateError(ctx, err)
+			if err == nil {
+				goto retry
+			}
+			return nil, err
+		}
+		if len(messages) != 0 {
+			return messages, nil
+		}
+	}
+
+	return nil, nil
+}
